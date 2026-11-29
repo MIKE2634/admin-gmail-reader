@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import crypto from 'crypto';
+import { httpServerHandler } from 'cloudflare:node';
 
 const app = express();
 app.use(cors());
@@ -174,7 +175,7 @@ app.get('/api/auth/google/start', (req, res) => {
   });
 
   if (claimedEmail) {
-    // Placeholder: query D1 to decide whether to use prompt=select_account
+    // Placeholder for returning-user logic
   }
 
   res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
@@ -308,86 +309,13 @@ app.post('/api/admin/emails', requireSession, requireAdmin, async (req, res) => 
 
 app.get('/api/health', (_req, res) => res.json({ ok: true }));
 
-// ---------- Local development entry point ----------
-// Only start listening when this file is run directly (node server/index.js).
+// ---------- Local development ----------
 const isLocal = typeof process !== 'undefined' && process.argv[1]?.endsWith('index.js');
 if (isLocal) {
   const PORT = process.env.PORT || 4000;
   app.listen(PORT, () => console.log(`Local backend on http://localhost:${PORT}`));
 }
 
-// ---------- Workers entry point ----------
-// Native fetch handler: no httpServerHandler, no app.listen in the Worker.
-// This bypasses the `server.address` error entirely.
-export default {
-  async fetch(request, env, ctx) {
-    // Attach env to the request so Express routes can read secrets and D1
-    request.env = env;
-
-    // Build a minimal adapter so Express can be invoked per-request.
-    // This is a small shim — it does not open sockets, it just routes.
-    const url = new URL(request.url);
-
-    // Only handle /api/* here; everything else is served by Cloudflare Assets.
-    if (!url.pathname.startsWith('/api/')) {
-      return env.ASSETS.fetch(request);
-    }
-
-    // Convert the Workers Request into a Node-like req for Express
-    const expressReq = {
-      method: request.method,
-      url: url.pathname + url.search,
-      path: url.pathname,
-      query: Object.fromEntries(url.searchParams),
-      headers: Object.fromEntries(request.headers),
-      body: ['GET', 'HEAD'].includes(request.method) ? undefined : await request.json().catch(() => undefined),
-      env,
-    };
-
-    // Collect the Express response
-    return await new Promise((resolve) => {
-      const res = {
-        statusCode: 200,
-        headers: {},
-        status(code) {
-          this.statusCode = code;
-          return this;
-        },
-        setHeader(k, v) {
-          this.headers[k] = v;
-        },
-        json(obj) {
-          this.headers['Content-Type'] = 'application/json';
-          resolve(
-            new Response(JSON.stringify(obj), {
-              status: this.statusCode,
-              headers: this.headers,
-            })
-          );
-        },
-        redirect(url) {
-          resolve(
-            new Response(null, {
-              status: 302,
-              headers: { Location: url },
-            })
-          );
-        },
-        send(body) {
-          resolve(
-            new Response(body, {
-              status: this.statusCode,
-              headers: this.headers,
-            })
-          );
-        },
-      };
-
-      app.handle(expressReq, res, (err) => {
-        if (err) {
-          resolve(new Response(String(err), { status: 500 }));
-        }
-      });
-    });
-  },
-};
+// ---------- Workers entry point (Cloudflare official pattern) ----------
+app.listen(3000);
+export default httpServerHandler({ port: 3000 });
