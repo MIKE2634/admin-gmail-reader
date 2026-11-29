@@ -1,7 +1,6 @@
 import express from 'express';
 import cors from 'cors';
 import crypto from 'crypto';
-import { httpServerHandler } from 'cloudflare:node';
 
 const app = express();
 app.use(cors());
@@ -64,8 +63,7 @@ function requireAdmin(req, res, next) {
   next();
 }
 
-// ---------- Google OAuth helpers (fetch-based, no googleapis SDK) ----------
-
+// ---------- Google OAuth helpers ----------
 async function exchangeCodeForTokens(code, env) {
   const res = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
@@ -155,7 +153,7 @@ async function fetchEmailsFor(refreshToken, env, maxResults = 10) {
     });
 }
 
-// ---------- Google OAuth: start (redirect) ----------
+// ---------- Routes ----------
 app.get('/api/auth/google/start', (req, res) => {
   const env = getEnv(req);
   const claimedEmail = (req.query.email || '').toLowerCase();
@@ -177,13 +175,11 @@ app.get('/api/auth/google/start', (req, res) => {
 
   if (claimedEmail) {
     // Placeholder: query D1 to decide whether to use prompt=select_account
-    // for returning users. Currently always uses 'consent'.
   }
 
   res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
 });
 
-// ---------- Google OAuth: callback ----------
 app.get('/api/auth/google/callback', async (req, res) => {
   const env = getEnv(req);
   const db = env.gmail_reader_db;
@@ -245,7 +241,6 @@ app.get('/api/auth/google/callback', async (req, res) => {
   }
 });
 
-// ---------- Session info ----------
 app.get('/api/auth/me', requireSession, (req, res) => {
   res.json({
     user: {
@@ -257,14 +252,12 @@ app.get('/api/auth/me', requireSession, (req, res) => {
   });
 });
 
-// ---------- Logout ----------
 app.post('/api/auth/logout', requireSession, async (req, res) => {
   const token = req.headers.authorization?.replace('Bearer ', '');
   await req.db.prepare('DELETE FROM sessions WHERE token = ?').bind(token).run();
   res.json({ ok: true });
 });
 
-// ---------- My inbox ----------
 app.get('/api/my/emails', requireSession, async (req, res) => {
   if (!req.user.refresh_token) {
     return res.status(400).json({ error: 'Gmail not connected' });
@@ -278,7 +271,6 @@ app.get('/api/my/emails', requireSession, async (req, res) => {
   }
 });
 
-// ---------- Admin: list users ----------
 app.get('/api/admin/users', requireSession, requireAdmin, async (req, res) => {
   const { results } = await req.db
     .prepare('SELECT id, email, role, refresh_token FROM users ORDER BY created_at DESC')
@@ -294,7 +286,6 @@ app.get('/api/admin/users', requireSession, requireAdmin, async (req, res) => {
   });
 });
 
-// ---------- Admin: view user's inbox ----------
 app.post('/api/admin/emails', requireSession, requireAdmin, async (req, res) => {
   const { userId } = req.body || {};
   const target = await getUserById(req.db, userId);
@@ -315,10 +306,88 @@ app.post('/api/admin/emails', requireSession, requireAdmin, async (req, res) => 
   }
 });
 
-// ---------- Health ----------
 app.get('/api/health', (_req, res) => res.json({ ok: true }));
 
+// ---------- Local development entry point ----------
+// Only start listening when this file is run directly (node server/index.js).
+const isLocal = typeof process !== 'undefined' && process.argv[1]?.endsWith('index.js');
+if (isLocal) {
+  const PORT = process.env.PORT || 4000;
+  app.listen(PORT, () => console.log(`Local backend on http://localhost:${PORT}`));
+}
+
 // ---------- Workers entry point ----------
-// Register Express on an internal port, then route Worker traffic to that port.
-app.listen(3000);
-export default httpServerHandler({ port: 3000 });
+// Native fetch handler: no httpServerHandler, no app.listen in the Worker.
+// This bypasses the `server.address` error entirely.
+export default {
+  async fetch(request, env, ctx) {
+    // Attach env to the request so Express routes can read secrets and D1
+    request.env = env;
+
+    // Build a minimal adapter so Express can be invoked per-request.
+    // This is a small shim — it does not open sockets, it just routes.
+    const url = new URL(request.url);
+
+    // Only handle /api/* here; everything else is served by Cloudflare Assets.
+    if (!url.pathname.startsWith('/api/')) {
+      return env.ASSETS.fetch(request);
+    }
+
+    // Convert the Workers Request into a Node-like req for Express
+    const expressReq = {
+      method: request.method,
+      url: url.pathname + url.search,
+      path: url.pathname,
+      query: Object.fromEntries(url.searchParams),
+      headers: Object.fromEntries(request.headers),
+      body: ['GET', 'HEAD'].includes(request.method) ? undefined : await request.json().catch(() => undefined),
+      env,
+    };
+
+    // Collect the Express response
+    return await new Promise((resolve) => {
+      const res = {
+        statusCode: 200,
+        headers: {},
+        status(code) {
+          this.statusCode = code;
+          return this;
+        },
+        setHeader(k, v) {
+          this.headers[k] = v;
+        },
+        json(obj) {
+          this.headers['Content-Type'] = 'application/json';
+          resolve(
+            new Response(JSON.stringify(obj), {
+              status: this.statusCode,
+              headers: this.headers,
+            })
+          );
+        },
+        redirect(url) {
+          resolve(
+            new Response(null, {
+              status: 302,
+              headers: { Location: url },
+            })
+          );
+        },
+        send(body) {
+          resolve(
+            new Response(body, {
+              status: this.statusCode,
+              headers: this.headers,
+            })
+          );
+        },
+      };
+
+      app.handle(expressReq, res, (err) => {
+        if (err) {
+          resolve(new Response(String(err), { status: 500 }));
+        }
+      });
+    });
+  },
+};
