@@ -176,7 +176,7 @@ app.get('/api/auth/google/start', (req, res) => {
   });
 
   if (claimedEmail) {
-    // Placeholder: query D1 to decide whether to set prompt=select_account
+    // Placeholder: query D1 to decide whether to use prompt=select_account
     // for returning users. Currently always uses 'consent'.
   }
 
@@ -319,6 +319,6 @@ app.post('/api/admin/emails', requireSession, requireAdmin, async (req, res) => 
 app.get('/api/health', (_req, res) => res.json({ ok: true }));
 
 // ---------- Workers entry point ----------
-// Register the Express app under an internal port, then hand that port to the handler.
+// Register Express on an internal port, then route Worker traffic to that port.
 app.listen(3000);
 export default httpServerHandler({ port: 3000 });
