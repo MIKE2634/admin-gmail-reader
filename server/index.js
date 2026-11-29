@@ -305,25 +305,15 @@ app.post('/api/admin/emails', requireSession, requireAdmin, async (req, res) => 
 app.get('/api/health', (_req, res) => res.json({ ok: true }));
 
 // ---------- Local development only ----------
+// Only start listening when running under Node (not in the Worker).
 const isLocal = typeof process !== 'undefined' && process.argv[1]?.endsWith('index.js');
 if (isLocal) {
   const PORT = process.env.PORT || 4000;
   app.listen(PORT, () => console.log(`Local backend on http://localhost:${PORT}`));
 }
 
-// ---------- Workers entry point ----------
-// httpServerHandler lives in cloudflare:node; env lives in cloudflare:workers.
-// The wrapper ensures Express sees the Worker request without opening a socket.
-export default {
-  async fetch(request, env, ctx) {
-    const url = new URL(request.url);
-
-    if (!url.pathname.startsWith('/api/')) {
-      return env.ASSETS.fetch(request);
-    }
-
-    return httpServerHandler((req, res) => {
-      app(req, res);
-    })(request, env, ctx);
-  },
-};
+// ---------- Workers entry point (documented pattern) ----------
+// app.listen(3000) registers Express in the internal routing table.
+// httpServerHandler({ port: 3000 }) routes Worker requests to that port.
+app.listen(3000);
+export default httpServerHandler({ port: 3000 });
