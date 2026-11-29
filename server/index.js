@@ -316,6 +316,5 @@ if (isLocal) {
   app.listen(PORT, () => console.log(`Local backend on http://localhost:${PORT}`));
 }
 
-// ---------- Workers entry point (Cloudflare official pattern) ----------
-app.listen(3000);
-export default httpServerHandler({ port: 3000 });
+// ---------- Workers entry point ----------
+export default httpServerHandler(app.listen(3000));
