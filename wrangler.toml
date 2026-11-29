@@ -1,0 +1,9 @@
+name = "gmail-reader"
+main = "server/index.js"
+compatibility_date = "2025-01-01"
+compatibility_flags = ["nodejs_compat"]
+
+[[d1_databases]]
+binding = "gmail_reader_db"
+database_name = "gmail-reader-db"
+database_id = "0e06544d-c2a4-447b-bf9b-6053e1c6fcea"
