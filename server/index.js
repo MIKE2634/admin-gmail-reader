@@ -176,7 +176,8 @@ app.get('/api/auth/google/start', (req, res) => {
   });
 
   if (claimedEmail) {
-    // If you later want to skip consent for returning users, query D1 here.
+    // Placeholder: query D1 to decide whether to set prompt=select_account
+    // for returning users. Currently always uses 'consent'.
   }
 
   res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
@@ -318,4 +319,6 @@ app.post('/api/admin/emails', requireSession, requireAdmin, async (req, res) => 
 app.get('/api/health', (_req, res) => res.json({ ok: true }));
 
 // ---------- Workers entry point ----------
-export default httpServerHandler(app);
+// Register the Express app under an internal port, then hand that port to the handler.
+app.listen(3000);
+export default httpServerHandler({ port: 3000 });
