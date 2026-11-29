@@ -1,7 +1,8 @@
 import express from 'express';
 import cors from 'cors';
 import crypto from 'crypto';
-import { httpServerHandler, env } from 'cloudflare:workers';
+import { httpServerHandler } from 'cloudflare:node';
+import { env } from 'cloudflare:workers';
 
 const app = express();
 app.use(cors());
@@ -311,18 +312,16 @@ if (isLocal) {
 }
 
 // ---------- Workers entry point ----------
-// Per Cloudflare's migration guide: wrap Express in a function that receives
-// the Worker request, then hand it to httpServerHandler.
+// httpServerHandler lives in cloudflare:node; env lives in cloudflare:workers.
+// The wrapper ensures Express sees the Worker request without opening a socket.
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
-    // Serve React assets for non-API routes
     if (!url.pathname.startsWith('/api/')) {
       return env.ASSETS.fetch(request);
     }
 
-    // Route API requests through Express
     return httpServerHandler((req, res) => {
       app(req, res);
     })(request, env, ctx);
