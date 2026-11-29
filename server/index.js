@@ -1,14 +1,11 @@
 import express from 'express';
 import cors from 'cors';
 import crypto from 'crypto';
-import { httpServerHandler } from 'cloudflare:node';
+import { httpServerHandler, env } from 'cloudflare:workers';
 
 const app = express();
 app.use(cors());
 app.use(express.json());
-
-// ---------- Read D1 binding and secrets from Workers runtime ----------
-const getEnv = (req) => req.env;
 
 // ---------- Helpers ----------
 function makeToken() {
@@ -35,7 +32,7 @@ async function requireSession(req, res, next) {
     const token = req.headers.authorization?.replace('Bearer ', '');
     if (!token) return res.status(401).json({ error: 'Unauthorized' });
 
-    const db = getEnv(req).gmail_reader_db;
+    const db = env.gmail_reader_db;
     const session = await db
       .prepare('SELECT * FROM sessions WHERE token = ?')
       .bind(token)
@@ -49,7 +46,6 @@ async function requireSession(req, res, next) {
     req.session = session;
     req.user = user;
     req.db = db;
-    req.env = getEnv(req);
     next();
   } catch (err) {
     console.error('requireSession error:', err.message);
@@ -65,7 +61,7 @@ function requireAdmin(req, res, next) {
 }
 
 // ---------- Google OAuth helpers ----------
-async function exchangeCodeForTokens(code, env) {
+async function exchangeCodeForTokens(code) {
   const res = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -84,7 +80,7 @@ async function exchangeCodeForTokens(code, env) {
   return await res.json();
 }
 
-async function verifyIdToken(idToken, env) {
+async function verifyIdToken(idToken) {
   const res = await fetch(
     `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`
   );
@@ -96,7 +92,7 @@ async function verifyIdToken(idToken, env) {
   return payload;
 }
 
-async function getAccessTokenFromRefreshToken(refreshToken, env) {
+async function getAccessTokenFromRefreshToken(refreshToken) {
   const res = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -115,8 +111,8 @@ async function getAccessTokenFromRefreshToken(refreshToken, env) {
   return data.access_token;
 }
 
-async function fetchEmailsFor(refreshToken, env, maxResults = 10) {
-  const accessToken = await getAccessTokenFromRefreshToken(refreshToken, env);
+async function fetchEmailsFor(refreshToken, maxResults = 10) {
+  const accessToken = await getAccessTokenFromRefreshToken(refreshToken);
 
   const listRes = await fetch(
     `https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=${maxResults}`,
@@ -156,7 +152,6 @@ async function fetchEmailsFor(refreshToken, env, maxResults = 10) {
 
 // ---------- Routes ----------
 app.get('/api/auth/google/start', (req, res) => {
-  const env = getEnv(req);
   const claimedEmail = (req.query.email || '').toLowerCase();
 
   const params = new URLSearchParams({
@@ -182,7 +177,6 @@ app.get('/api/auth/google/start', (req, res) => {
 });
 
 app.get('/api/auth/google/callback', async (req, res) => {
-  const env = getEnv(req);
   const db = env.gmail_reader_db;
   const { code, error } = req.query;
 
@@ -194,10 +188,10 @@ app.get('/api/auth/google/callback', async (req, res) => {
   }
 
   try {
-    const tokens = await exchangeCodeForTokens(code, env);
+    const tokens = await exchangeCodeForTokens(code);
     if (!tokens.id_token) throw new Error('No id_token');
 
-    const payload = await verifyIdToken(tokens.id_token, env);
+    const payload = await verifyIdToken(tokens.id_token);
     const email = payload.email?.toLowerCase();
     if (!email) throw new Error('No email in token');
 
@@ -264,7 +258,7 @@ app.get('/api/my/emails', requireSession, async (req, res) => {
     return res.status(400).json({ error: 'Gmail not connected' });
   }
   try {
-    const emails = await fetchEmailsFor(req.user.refresh_token, req.env, 10);
+    const emails = await fetchEmailsFor(req.user.refresh_token, 10);
     res.json({ emails });
   } catch (err) {
     console.error('my/emails error:', err.message);
@@ -296,7 +290,7 @@ app.post('/api/admin/emails', requireSession, requireAdmin, async (req, res) => 
   }
 
   try {
-    const emails = await fetchEmailsFor(target.refresh_token, req.env, 10);
+    const emails = await fetchEmailsFor(target.refresh_token, 10);
     res.json({
       emails,
       user: { id: target.id, email: target.email },
@@ -309,7 +303,7 @@ app.post('/api/admin/emails', requireSession, requireAdmin, async (req, res) => 
 
 app.get('/api/health', (_req, res) => res.json({ ok: true }));
 
-// ---------- Local development ----------
+// ---------- Local development only ----------
 const isLocal = typeof process !== 'undefined' && process.argv[1]?.endsWith('index.js');
 if (isLocal) {
   const PORT = process.env.PORT || 4000;
@@ -317,4 +311,20 @@ if (isLocal) {
 }
 
 // ---------- Workers entry point ----------
-export default httpServerHandler(app.listen(3000));
+// Per Cloudflare's migration guide: wrap Express in a function that receives
+// the Worker request, then hand it to httpServerHandler.
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+
+    // Serve React assets for non-API routes
+    if (!url.pathname.startsWith('/api/')) {
+      return env.ASSETS.fetch(request);
+    }
+
+    // Route API requests through Express
+    return httpServerHandler((req, res) => {
+      app(req, res);
+    })(request, env, ctx);
+  },
+};
