@@ -8,8 +8,6 @@ app.use(cors());
 app.use(express.json());
 
 // ---------- Read D1 binding and secrets from Workers runtime ----------
-// D1 binding name must match wrangler.toml: gmail_reader_db
-// Environment variables must be set with wrangler secret put
 const getEnv = (req) => req.env;
 
 // ---------- Helpers ----------
@@ -68,7 +66,6 @@ function requireAdmin(req, res, next) {
 
 // ---------- Google OAuth helpers (fetch-based, no googleapis SDK) ----------
 
-// Exchange authorization code for tokens
 async function exchangeCodeForTokens(code, env) {
   const res = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
@@ -88,9 +85,7 @@ async function exchangeCodeForTokens(code, env) {
   return await res.json();
 }
 
-// Verify Google id_token and return payload
 async function verifyIdToken(idToken, env) {
-  // Google's tokeninfo endpoint validates the token signature and returns claims
   const res = await fetch(
     `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`
   );
@@ -102,7 +97,6 @@ async function verifyIdToken(idToken, env) {
   return payload;
 }
 
-// Refresh access token using refresh_token
 async function getAccessTokenFromRefreshToken(refreshToken, env) {
   const res = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
@@ -122,11 +116,9 @@ async function getAccessTokenFromRefreshToken(refreshToken, env) {
   return data.access_token;
 }
 
-// Fetch Gmail messages using REST API (replaces googleapis SDK)
 async function fetchEmailsFor(refreshToken, env, maxResults = 10) {
   const accessToken = await getAccessTokenFromRefreshToken(refreshToken, env);
 
-  // List message IDs
   const listRes = await fetch(
     `https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=${maxResults}`,
     { headers: { Authorization: `Bearer ${accessToken}` } }
@@ -138,7 +130,6 @@ async function fetchEmailsFor(refreshToken, env, maxResults = 10) {
   const listData = await listRes.json();
   const messages = listData.messages || [];
 
-  // Fetch each message's metadata
   const details = await Promise.all(
     messages.map(async (m) => {
       const res = await fetch(
@@ -169,7 +160,6 @@ app.get('/api/auth/google/start', (req, res) => {
   const env = getEnv(req);
   const claimedEmail = (req.query.email || '').toLowerCase();
 
-  // Build auth URL manually — cannot rely on googleapis
   const params = new URLSearchParams({
     client_id: env.GOOGLE_CLIENT_ID,
     redirect_uri: env.GOOGLE_REDIRECT_URI,
@@ -185,10 +175,8 @@ app.get('/api/auth/google/start', (req, res) => {
     include_granted_scopes: 'true',
   });
 
-  // If returning user, skip consent
   if (claimedEmail) {
-    // We can't query D1 synchronously here without async, so default to consent.
-    // For simplicity, always use consent on first deployment.
+    // If you later want to skip consent for returning users, query D1 here.
   }
 
   res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
@@ -215,7 +203,6 @@ app.get('/api/auth/google/callback', async (req, res) => {
     const email = payload.email?.toLowerCase();
     if (!email) throw new Error('No email in token');
 
-    // Upsert user in D1
     let user = await getUserByEmail(db, email);
     const role = (env.ADMIN_EMAILS || '')
       .split(',')
@@ -234,7 +221,6 @@ app.get('/api/auth/google/callback', async (req, res) => {
         .run();
       user = await getUserById(db, id);
     } else {
-      // Update role and refresh token if provided
       const newRefresh = tokens.refresh_token || user.refresh_token;
       await db
         .prepare('UPDATE users SET role = ?, refresh_token = ? WHERE id = ?')
@@ -243,7 +229,6 @@ app.get('/api/auth/google/callback', async (req, res) => {
       user = await getUserById(db, user.id);
     }
 
-    // Create session
     const sessionToken = makeToken();
     await db
       .prepare(
@@ -252,9 +237,7 @@ app.get('/api/auth/google/callback', async (req, res) => {
       .bind(sessionToken, user.id, Date.now())
       .run();
 
-    res.redirect(
-      `${env.FRONTEND_URL}/?auth=success&token=${sessionToken}`
-    );
+    res.redirect(`${env.FRONTEND_URL}/?auth=success&token=${sessionToken}`);
   } catch (err) {
     console.error('Callback error:', err.message);
     res.redirect(`${env.FRONTEND_URL}/?auth=error&reason=exchange_failed`);
@@ -335,5 +318,4 @@ app.post('/api/admin/emails', requireSession, requireAdmin, async (req, res) => 
 app.get('/api/health', (_req, res) => res.json({ ok: true }));
 
 // ---------- Workers entry point ----------
-const server = app.listen(0); // port 0 = random, required by httpServerHandler
-export default httpServerHandler(server);
+export default httpServerHandler(app);
