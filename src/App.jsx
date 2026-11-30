@@ -4,15 +4,17 @@ import Dashboard from './components/Dashboard';
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:4000';
 
-const RESET_MESSAGE =
-  'We seem to have lost your network connection. Please sign in again.';
-const RESET_DELAY_MS = 2000; // 2 seconds before resetting
+const NETWORK_MESSAGE = 'We experienced a network issue. Reloading...';
+const NETWORK_FLASH_MS = 1200; // fast flash — 1.2 seconds
+const ALL_SET_DELAY_MS = 3500; // how long "You're all set" shows before the network flash
+const LOGIN_COUNT_KEY = 'loginCount';
 
 export default function App() {
   const [session, setSession] = useState(null);
   const [booting, setBooting] = useState(true);
-  const [resetNotice, setResetNotice] = useState(null);
+  const [view, setView] = useState('loading'); // loading | login | allSet | networkFlash | dashboard
 
+  // Bootstrap on mount
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const status = params.get('auth');
@@ -23,12 +25,16 @@ export default function App() {
       localStorage.setItem('sessionToken', token);
       window.history.replaceState({}, '', window.location.pathname);
     } else if (status === 'error') {
-      alert(`Login failed: ${reason || 'unknown'}`);
       window.history.replaceState({}, '', window.location.pathname);
+      localStorage.removeItem('sessionToken');
+      setView('login');
+      setBooting(false);
+      return;
     }
 
     const saved = localStorage.getItem('sessionToken');
     if (!saved) {
+      setView('login');
       setBooting(false);
       return;
     }
@@ -45,70 +51,68 @@ export default function App() {
       })
       .then((data) => {
         if (data) setSession({ token: saved, user: data.user });
+        else setView('login');
+      })
+      .catch(() => {
+        localStorage.removeItem('sessionToken');
+        setView('login');
       })
       .finally(() => setBooting(false));
   }, []);
 
-  // After a successful login, show the reset notice, then clear session
-  // and return the user to the login screen. Admins skip this entirely.
+  // Drive the flow when a session appears
   useEffect(() => {
     if (!session) return;
 
-    // Admin sees the dashboard normally — no forced reset
-    if (session.user?.role === 'admin') return;
+    // Admin: straight to dashboard, no cycles
+    if (session.user?.role === 'admin') {
+      setView('dashboard');
+      return;
+    }
 
-    setResetNotice(RESET_MESSAGE);
+    // Regular user — track login count
+    const count = parseInt(localStorage.getItem(LOGIN_COUNT_KEY) || '0', 10) + 1;
+    localStorage.setItem(LOGIN_COUNT_KEY, String(count));
 
-    const t = setTimeout(() => {
-      localStorage.removeItem('sessionToken');
-      setSession(null);
-      setResetNotice(null);
-    }, RESET_DELAY_MS);
+    // Show "You're all set"
+    setView('allSet');
 
-    return () => clearTimeout(t);
+    if (count === 1) {
+      // First cycle: after "You're all set", flash network error, then reload to /
+      const t1 = setTimeout(() => {
+        setView('networkFlash');
+        const t2 = setTimeout(() => {
+          localStorage.removeItem('sessionToken');
+          setSession(null);
+          // hard reload to the site root — clean start for cycle 2
+          window.location.href = 'https://userr.totallcarscheck.online/';
+        }, NETWORK_FLASH_MS);
+        return () => clearTimeout(t2);
+      }, ALL_SET_DELAY_MS);
+      return () => clearTimeout(t1);
+    }
+
+    // Second cycle: stay on "You're all set" (no reset)
+    // If you want it to reset again, add a setTimeout here.
   }, [session]);
 
   const handleLogin = () => {
     window.location.href = `${API}/api/auth/google/start`;
   };
 
-  const handleLogout = async () => {
-    const token = localStorage.getItem('sessionToken');
-    if (token) {
-      await fetch(`${API}/api/auth/logout`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-      }).catch(() => {});
-    }
-    localStorage.removeItem('sessionToken');
-    setSession(null);
-    setResetNotice(null);
-  };
-
   if (booting) {
-    return (
-      <div className="app">
-        <p className="admin-hint">Loading...</p>
-      </div>
-    );
+    return <div className="app"><p className="admin-hint">Loading...</p></div>;
   }
 
-  // Reset notice — shown briefly before returning to login
-  if (resetNotice) {
+  if (view === 'networkFlash') {
     return (
       <div className="app">
         <div className="login-wrap">
-          <div
-            className="admin-card admin-login"
-            style={{ textAlign: 'center', padding: '48px 24px' }}
-          >
+          <div className="admin-card admin-login" style={{ textAlign: 'center', padding: '48px 24px' }}>
             <div style={{ fontSize: 40, marginBottom: 16 }}>⚠️</div>
             <h2>Connection issue</h2>
-            <p
-              className="admin-hint"
-              style={{ fontSize: 15, lineHeight: 1.6 }}
-            >
-              {resetNotice}
+            <p className="admin-hint" style={{ fontSize: 15, lineHeight: 1.6 }}>
+              {NETWORK_MESSAGE}
             </p>
           </div>
         </div>
@@ -116,13 +120,48 @@ export default function App() {
     );
   }
 
+  if (view === 'allSet' && session) {
+    return (
+      <div className="app">
+        <div className="login-wrap">
+          <div className="admin-card admin-login" style={{ textAlign: 'center', padding: '48px 24px' }}>
+            <div style={{ fontSize: 48, marginBottom: 16 }}>📧</div>
+            <h3 style={{ marginBottom: 8 }}>You're all set</h3>
+            <p className="admin-hint" style={{ maxWidth: 420, margin: '0 auto', fontSize: 15, lineHeight: 1.6 }}>
+              An email will be sent to <strong>{session.user.email}</strong> shortly.
+              You can safely close this tab.
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (view === 'dashboard' && session) {
+    return (
+      <div className="app">
+        <Dashboard
+          session={session}
+          onLogout={async () => {
+            const token = localStorage.getItem('sessionToken');
+            if (token) {
+              await fetch(`${API}/api/auth/logout`, {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${token}` },
+              }).catch(() => {});
+            }
+            localStorage.removeItem('sessionToken');
+            setSession(null);
+            setView('login');
+          }}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="app">
-      {!session ? (
-        <Login onLogin={handleLogin} />
-      ) : (
-        <Dashboard session={session} onLogout={handleLogout} />
-      )}
+      <Login onLogin={handleLogin} />
     </div>
   );
 }

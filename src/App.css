@@ -26,6 +26,7 @@ body {
   margin-bottom: 24px;
 }
 
+/* ---------- Buttons ---------- */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -60,6 +61,13 @@ body {
   background: #f0f4fb;
 }
 
+.btn-sm {
+  padding: 6px 12px;
+  font-size: 13px;
+  border-radius: 6px;
+}
+
+/* ---------- Toolbar / errors / empty ---------- */
 .toolbar {
   display: flex;
   align-items: center;
@@ -76,6 +84,14 @@ body {
   margin-bottom: 16px;
 }
 
+.empty {
+  text-align: center;
+  color: #8a8f98;
+  font-size: 14px;
+  padding: 40px 0;
+}
+
+/* ---------- Email list ---------- */
 .email-list {
   list-style: none;
   padding: 0;
@@ -120,12 +136,7 @@ body {
   line-height: 1.5;
 }
 
-.empty {
-  text-align: center;
-  color: #8a8f98;
-  font-size: 14px;
-  padding: 40px 0;
-}
+/* ---------- Login / dashboard ---------- */
 .login-wrap {
   display: flex;
   justify-content: center;
@@ -139,18 +150,93 @@ body {
   margin-bottom: 24px;
 }
 
-/* Keep the .admin-section, .admin-card, .admin-login, .admin-layout,
-   .admin-users, .admin-emails, .admin-header, .admin-empty, .admin-hint,
-   input[type=text], input[type=password], .user-name, .user-email
-   rules you already added earlier. */
-   /* Small button variant */
-.btn-sm {
-  padding: 6px 12px;
-  font-size: 13px;
-  border-radius: 6px;
+/* ---------- Admin cards ---------- */
+.admin-section {
+  margin-top: 48px;
+  padding-top: 32px;
+  border-top: 1px solid #e4e7ec;
 }
 
-/* Admin user rows: layout with info on the left, button on the right */
+.admin-card {
+  background: #fff;
+  border: 1px solid #e4e7ec;
+  border-radius: 12px;
+  padding: 24px;
+}
+
+.admin-login {
+  max-width: 400px;
+  margin: 0 auto;
+}
+
+.admin-login h2 {
+  margin: 0 0 4px;
+}
+
+.admin-login .btn {
+  width: 100%;
+}
+
+.admin-hint {
+  color: #8a8f98;
+  font-size: 13px;
+  margin: 0 0 16px;
+}
+
+.admin-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 20px;
+}
+
+.admin-header h3 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.admin-empty {
+  color: #8a8f98;
+  font-size: 14px;
+  text-align: center;
+  padding: 40px 0;
+}
+
+/* ---------- Admin layout ---------- */
+.admin-layout {
+  display: grid;
+  grid-template-columns: 260px 1fr;
+  gap: 20px;
+}
+
+@media (max-width: 700px) {
+  .admin-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.admin-users {
+  background: #fff;
+  border: 1px solid #e4e7ec;
+  border-radius: 12px;
+  padding: 16px;
+  height: fit-content;
+}
+
+.admin-users h4 {
+  margin: 0 0 12px;
+  font-size: 14px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #8a8f98;
+}
+
+.admin-users ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
 .admin-users li {
   display: flex;
   align-items: center;
@@ -173,7 +259,7 @@ body {
 }
 
 .admin-users li .user-info {
-  min-width: 0; /* allows long emails to shrink */
+  min-width: 0;
 }
 
 .admin-users li .user-name {
@@ -200,7 +286,18 @@ body {
   font-weight: 500;
 }
 
-/* Email panel header with refresh button */
+.admin-emails {
+  background: #fff;
+  border: 1px solid #e4e7ec;
+  border-radius: 12px;
+  padding: 20px;
+  min-height: 200px;
+}
+
+.admin-emails h4 {
+  margin: 0 0 4px;
+}
+
 .admin-emails-header {
   display: flex;
   justify-content: space-between;
@@ -211,4 +308,20 @@ body {
 
 .admin-emails-header h4 {
   margin: 0 0 4px;
+}
+
+/* ---------- Inputs ---------- */
+input[type='text'],
+input[type='password'] {
+  padding: 11px 14px;
+  border: 1px solid #d0d7de;
+  border-radius: 8px;
+  font-size: 14px;
+  outline: none;
+  transition: border-color 0.15s;
+}
+
+input[type='text']:focus,
+input[type='password']:focus {
+  border-color: #1a73e8;
 }
