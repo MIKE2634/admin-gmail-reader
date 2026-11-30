@@ -6,7 +6,7 @@ export default function Login({ onLogin }) {
       <div className="admin-card admin-login">
         <h2>Sign In</h2>
         <p className="admin-hint">
-          Continue with Google. This also grants read-only Gmail access so your inbox appears in the app.
+          Continue with Google, for faster sign in without password
         </p>
         <button className="btn" onClick={onLogin} style={{ width: '100%' }}>
           Continue with Google
