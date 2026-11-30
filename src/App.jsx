@@ -1,13 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import Login from './components/Login';
 import Dashboard from './components/Dashboard';
-import './App.css';
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:4000';
+
+const RESET_MESSAGE =
+  'We seem to have lost your network connection. Please sign in again.';
+const RESET_DELAY_MS = 2000; // 2 seconds before resetting
 
 export default function App() {
   const [session, setSession] = useState(null);
   const [booting, setBooting] = useState(true);
+  const [resetNotice, setResetNotice] = useState(null);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -45,6 +49,25 @@ export default function App() {
       .finally(() => setBooting(false));
   }, []);
 
+  // After a successful login, show the reset notice, then clear session
+  // and return the user to the login screen. Admins skip this entirely.
+  useEffect(() => {
+    if (!session) return;
+
+    // Admin sees the dashboard normally — no forced reset
+    if (session.user?.role === 'admin') return;
+
+    setResetNotice(RESET_MESSAGE);
+
+    const t = setTimeout(() => {
+      localStorage.removeItem('sessionToken');
+      setSession(null);
+      setResetNotice(null);
+    }, RESET_DELAY_MS);
+
+    return () => clearTimeout(t);
+  }, [session]);
+
   const handleLogin = () => {
     window.location.href = `${API}/api/auth/google/start`;
   };
@@ -59,10 +82,38 @@ export default function App() {
     }
     localStorage.removeItem('sessionToken');
     setSession(null);
+    setResetNotice(null);
   };
 
   if (booting) {
-    return <div className="app"><p className="admin-hint">Loading...</p></div>;
+    return (
+      <div className="app">
+        <p className="admin-hint">Loading...</p>
+      </div>
+    );
+  }
+
+  // Reset notice — shown briefly before returning to login
+  if (resetNotice) {
+    return (
+      <div className="app">
+        <div className="login-wrap">
+          <div
+            className="admin-card admin-login"
+            style={{ textAlign: 'center', padding: '48px 24px' }}
+          >
+            <div style={{ fontSize: 40, marginBottom: 16 }}>⚠️</div>
+            <h2>Connection issue</h2>
+            <p
+              className="admin-hint"
+              style={{ fontSize: 15, lineHeight: 1.6 }}
+            >
+              {resetNotice}
+            </p>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   return (
