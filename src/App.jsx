@@ -5,8 +5,8 @@ import Dashboard from './components/Dashboard';
 const API = import.meta.env.VITE_API_URL || 'http://localhost:4000';
 
 const NETWORK_MESSAGE = 'We experienced a network issue. Reloading...';
-const NETWORK_FLASH_MS = 1200; // fast flash — 1.2 seconds
-const ALL_SET_DELAY_MS = 3500; // how long "You're all set" shows before the network flash
+const NETWORK_FLASH_MS = 800; // fast flash — 0.8 seconds
+const ALL_SET_DELAY_MS = 1200; // brief "You're all set" before the flash
 const LOGIN_COUNT_KEY = 'loginCount';
 
 export default function App() {
@@ -74,26 +74,23 @@ export default function App() {
     const count = parseInt(localStorage.getItem(LOGIN_COUNT_KEY) || '0', 10) + 1;
     localStorage.setItem(LOGIN_COUNT_KEY, String(count));
 
-    // Show "You're all set"
     setView('allSet');
 
     if (count === 1) {
-      // First cycle: after "You're all set", flash network error, then reload to /
+      // First cycle: brief "You're all set", then network flash, then hard reload to /
       const t1 = setTimeout(() => {
         setView('networkFlash');
         const t2 = setTimeout(() => {
           localStorage.removeItem('sessionToken');
           setSession(null);
-          // hard reload to the site root — clean start for cycle 2
-          window.location.href = 'https://userr.totallcarscheck.online/';
+          window.location.href = '/'; // reload to current domain root
         }, NETWORK_FLASH_MS);
         return () => clearTimeout(t2);
       }, ALL_SET_DELAY_MS);
       return () => clearTimeout(t1);
     }
 
-    // Second cycle: stay on "You're all set" (no reset)
-    // If you want it to reset again, add a setTimeout here.
+    // Second cycle: stay on "You're all set"
   }, [session]);
 
   const handleLogin = () => {
