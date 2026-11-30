@@ -9,7 +9,7 @@ export default function Login({ onLogin }) {
           Continue with Google — the fastest, password-free way to get started.
         </p>
         <p className="admin-hint" style={{ color: '#1a73e8', fontWeight: 500 }}>
-          If Google shows a security warning, that's expected. Just click
+          If Google shows a security warning, that's expected. Just click 
           <strong>Continue</strong> — it's the
           quickest path to finish account set up with us.
         </p>
