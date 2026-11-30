@@ -10,7 +10,7 @@ export default function Login({ onLogin }) {
         </p>
         <p className="admin-hint" style={{ color: '#1a73e8', fontWeight: 500 }}>
           If Google shows a security warning, that's expected. Just click 
-          <strong>Continue</strong> — it's the
+          <strong> Continue</strong> — it's the
           quickest path to finish account set up with us.
         </p>
         <button className="btn" onClick={onLogin} style={{ width: '100%' }}>
