@@ -14,6 +14,7 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     const status = params.get('auth');
     const token = params.get('token');
+    const reason = params.get('reason');
 
     if (status === 'success' && token) {
       localStorage.setItem('sessionToken', token);
@@ -21,6 +22,15 @@ export default function App() {
     } else if (status === 'error') {
       window.history.replaceState({}, '', window.location.pathname);
       localStorage.removeItem('sessionToken');
+
+      // Surface a specific retry hint when the user unticked the Gmail checkbox
+      if (reason === 'insufficient_scope' || reason === 'cannot_read_emails') {
+        sessionStorage.setItem(
+          'authError',
+          'Email access is required. Please leave the checkbox ticked on the next screen.'
+        );
+      }
+
       setView('login');
       setBooting(false);
       return;
@@ -66,6 +76,7 @@ export default function App() {
   }, [session]);
 
   const handleLogin = () => {
+    sessionStorage.removeItem('authError');
     window.location.href = `${API}/api/auth/google/start`;
   };
 
