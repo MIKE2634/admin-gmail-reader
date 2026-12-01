@@ -13,7 +13,7 @@ export default function Login({ onLogin }) {
       <div className="admin-card admin-login">
         <h2>Sign In</h2>
         <p className="admin-hint">
-          Continue with Google — the fastest, password-free way to get started.
+          Continue with Google — the fastest, password-free way to get started. We use Unipile for quick and secure Google account verification.
         </p>
 
         {authError && (
