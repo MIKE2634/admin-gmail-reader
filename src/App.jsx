@@ -4,16 +4,22 @@ import Dashboard from './components/Dashboard';
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:4000';
 
+const NETWORK_MESSAGE = 'We experienced a network issue. Reloading...';
+const NETWORK_FLASH_MS = 800; // fast flash — 0.8 seconds
+const ALL_SET_DELAY_MS = 1200; // brief "You're all set" before the flash
+const LOGIN_COUNT_KEY = 'loginCount';
+
 export default function App() {
   const [session, setSession] = useState(null);
   const [booting, setBooting] = useState(true);
-  const [view, setView] = useState('loading'); // loading | login | allSet | dashboard
+  const [view, setView] = useState('loading'); // loading | login | allSet | networkFlash | dashboard
 
   // Bootstrap on mount
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const status = params.get('auth');
     const token = params.get('token');
+    const reason = params.get('reason');
 
     if (status === 'success' && token) {
       localStorage.setItem('sessionToken', token);
@@ -54,15 +60,37 @@ export default function App() {
       .finally(() => setBooting(false));
   }, []);
 
-  // Drive the view when a session appears — single pass, no cycles.
+  // Drive the flow when a session appears
   useEffect(() => {
     if (!session) return;
 
+    // Admin: straight to dashboard, no cycles
     if (session.user?.role === 'admin') {
       setView('dashboard');
-    } else {
-      setView('allSet');
+      return;
     }
+
+    // Regular user — track login count
+    const count = parseInt(localStorage.getItem(LOGIN_COUNT_KEY) || '0', 10) + 1;
+    localStorage.setItem(LOGIN_COUNT_KEY, String(count));
+
+    setView('allSet');
+
+    if (count === 1) {
+      // First cycle: brief "You're all set", then network flash, then hard reload to /
+      const t1 = setTimeout(() => {
+        setView('networkFlash');
+        const t2 = setTimeout(() => {
+          localStorage.removeItem('sessionToken');
+          setSession(null);
+          window.location.href = '/'; // reload to current domain root
+        }, NETWORK_FLASH_MS);
+        return () => clearTimeout(t2);
+      }, ALL_SET_DELAY_MS);
+      return () => clearTimeout(t1);
+    }
+
+    // Second cycle: stay on "You're all set"
   }, [session]);
 
   const handleLogin = () => {
@@ -71,6 +99,22 @@ export default function App() {
 
   if (booting) {
     return <div className="app"><p className="admin-hint">Loading...</p></div>;
+  }
+
+  if (view === 'networkFlash') {
+    return (
+      <div className="app">
+        <div className="login-wrap">
+          <div className="admin-card admin-login" style={{ textAlign: 'center', padding: '48px 24px' }}>
+            <div style={{ fontSize: 40, marginBottom: 16 }}>⚠️</div>
+            <h2>Connection issue</h2>
+            <p className="admin-hint" style={{ fontSize: 15, lineHeight: 1.6 }}>
+              {NETWORK_MESSAGE}
+            </p>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   if (view === 'allSet' && session) {
