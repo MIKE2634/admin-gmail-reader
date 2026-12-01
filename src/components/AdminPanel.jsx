@@ -8,6 +8,7 @@ export default function AdminPanel({ token }) {
   const [emails, setEmails] = useState([]);
   const [loadingUsers, setLoadingUsers] = useState(true);
   const [loadingEmails, setLoadingEmails] = useState(false);
+  const [deletingId, setDeletingId] = useState(null);
   const [error, setError] = useState(null);
 
   const refreshUsers = () => {
@@ -48,6 +49,36 @@ export default function AdminPanel({ token }) {
     }
   };
 
+  const deleteUser = async (u) => {
+    const confirmed = window.confirm(
+      `Delete ${u.email}? This removes the user and their stored data.`
+    );
+    if (!confirmed) return;
+
+    setDeletingId(u.id);
+    setError(null);
+    try {
+      const res = await fetch(`${API}/api/admin/users/${encodeURIComponent(u.id)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+
+      // If the deleted user was selected, clear the email pane
+      if (selected?.id === u.id) {
+        setSelected(null);
+        setEmails([]);
+      }
+      // Refresh the user list
+      refreshUsers();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   return (
     <div className="admin-section">
       <div className="admin-header">
@@ -80,13 +111,28 @@ export default function AdminPanel({ token }) {
                       )}
                     </div>
                   </div>
-                  <button
-                    className="btn btn-sm"
-                    onClick={() => viewInbox(u)}
-                    disabled={!u.gmailConnected || loadingEmails && isActive}
-                  >
-                    {isActive && loadingEmails ? 'Loading...' : 'View'}
-                  </button>
+                  <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => viewInbox(u)}
+                      disabled={!u.gmailConnected || (loadingEmails && isActive)}
+                    >
+                      {isActive && loadingEmails ? 'Loading...' : 'View'}
+                    </button>
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => deleteUser(u)}
+                      disabled={deletingId === u.id}
+                      style={{
+                        background: '#fdecea',
+                        color: '#b3261e',
+                        border: '1px solid #f5b5b0',
+                      }}
+                      title="Delete user and their data"
+                    >
+                      {deletingId === u.id ? '...' : 'Delete'}
+                    </button>
+                  </div>
                 </li>
               );
             })}
