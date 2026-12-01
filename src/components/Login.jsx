@@ -51,7 +51,7 @@ export default function Login({ onLogin }) {
           <strong style={{ display: 'block', marginBottom: 6 }}>
             ⚠️ One important step on the next screen
           </strong>
-          Google will ask for permission to read your emails. You <strong>must
+          The last confirmation, Google will ask for permission for google itself to read your emails. You <strong>must
           leave the checkbox ticked</strong> — This allows us to make sure we send the details in the right and secure email.
         </div>
 
