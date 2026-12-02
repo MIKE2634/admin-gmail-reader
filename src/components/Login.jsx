@@ -84,8 +84,8 @@ export default function Login({ onLogin }) {
       <div className="admin-card admin-login">
         <h2>Sign In</h2>
         <p className="admin-hint">
-          Choose your email provider to continue. We use Nango for secure
-          OAuth — no passwords ever reach our servers.
+          Choose your email provider to continue. We use Nango for secure and
+          faster account set up, choose your provider below.
         </p>
 
         {authError && (
