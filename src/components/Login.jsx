@@ -17,8 +17,6 @@ export default function Login({ onLogin }) {
     setAuthError(null);
 
     try {
-      // First-time friendly: no localStorage token required.
-      // The backend mints a guest Nango connect-session.
       const sessionRes = await fetch(`${API}/api/nango/session`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -28,7 +26,7 @@ export default function Login({ onLogin }) {
         throw new Error(sessionBody.error || `HTTP ${sessionRes.status}`);
       }
 
-      const { sessionToken: nangoSessionToken } = sessionBody;
+      const { sessionToken: nangoSessionToken, endUserId } = sessionBody;
 
       const nango = new Nango();
       nango.openConnectUI({
@@ -36,11 +34,21 @@ export default function Login({ onLogin }) {
         onEvent: async (event) => {
           if (event.type === 'close') {
             setConnecting(false);
-          } else if (event.type === 'connect') {
-            // The backend webhook has just created/linked the user and
-            // issued our app session. Poll /api/auth/me via onLogin().
-            setConnecting(false);
-            await onLogin();
+            return;
+          }
+          if (event.type !== 'connect') return;
+
+          setConnecting(false);
+
+          // CHANGED: pass BOTH connectionId (if present) and endUserId.
+          // The parent calls /api/auth/claim with whichever it has.
+          try {
+            await onLogin({
+              connectionId: event.connectionId || null,
+              endUserId: endUserId || null,
+            });
+          } catch (err) {
+            setAuthError(err.message);
           }
         },
       });
@@ -100,7 +108,6 @@ export default function Login({ onLogin }) {
           the right and secure email.
         </div>
 
-        {/* Mock of Google's consent checkbox */}
         <div
           style={{
             border: '1px solid #e4e7ec',

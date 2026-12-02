@@ -9,7 +9,6 @@ export default function App() {
   const [booting, setBooting] = useState(true);
   const [view, setView] = useState('loading'); // loading | login | allSet | dashboard
 
-  // Fetch the current user from the backend using the stored token.
   const fetchMe = async (token) => {
     const r = await fetch(`${API}/api/auth/me`, {
       headers: { Authorization: `Bearer ${token}` },
@@ -19,9 +18,7 @@ export default function App() {
     return data.user || null;
   };
 
-  // Bootstrap on mount
   useEffect(() => {
-    // Clean up any leftover Nango-era query params (in case of old bookmarks)
     const params = new URLSearchParams(window.location.search);
     if (params.has('auth') || params.has('token') || params.has('reason')) {
       window.history.replaceState({}, '', window.location.pathname);
@@ -49,7 +46,6 @@ export default function App() {
       .finally(() => setBooting(false));
   }, []);
 
-  // Drive the view when a session appears — single pass, no cycles.
   useEffect(() => {
     if (!session) return;
 
@@ -60,7 +56,6 @@ export default function App() {
     }
   }, [session]);
 
-  // Refresh the session's user object (e.g. after Nango connects Gmail).
   const refreshSession = async () => {
     const token = localStorage.getItem('sessionToken');
     if (!token) return;
@@ -74,12 +69,50 @@ export default function App() {
     }
   };
 
-  const handleLogin = () => {
-    // Login component handles the Nango Connect UI and calls onLogin when
-    // authorization succeeds. onLogin = refreshSession, so we pick up the
-    // new gmailConnected flag.
+  // CHANGED: now accepts { connectionId, endUserId } from Login and
+  // CLAIMS the session the webhook created. Retries on 404 while the
+  // webhook is in flight. Saves the returned token, then loads /me.
+  const handleLogin = async ({ connectionId, endUserId } = {}) => {
     sessionStorage.removeItem('authError');
-    refreshSession();
+
+    // If neither id is present, we can't claim — surface a useful error.
+    if (!connectionId && !endUserId) {
+      throw new Error(
+        'Google finished, but the app never received a connection id. ' +
+        'Check that the Nango webhook is configured to /api/webhooks/nango.'
+      );
+    }
+
+    let lastError = 'Could not confirm your Google connection. Please try again.';
+
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const res = await fetch(`${API}/api/auth/claim`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ connectionId, endUserId }),
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+
+        // Persist the freshly-issued app session token.
+        localStorage.setItem('sessionToken', data.sessionToken);
+        setSession({ token: data.sessionToken, user: data.user });
+        return;
+      }
+
+      if (res.status === 404) {
+        // Webhook hasn't created the user yet — wait and retry.
+        await new Promise((r) => setTimeout(r, 750));
+        continue;
+      }
+
+      const body = await res.json().catch(() => ({}));
+      lastError = body.error || `Login failed (HTTP ${res.status})`;
+      break;
+    }
+
+    throw new Error(lastError);
   };
 
   if (booting) {
