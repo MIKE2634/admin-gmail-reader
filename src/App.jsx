@@ -69,23 +69,20 @@ export default function App() {
     }
   };
 
-  // CHANGED: now accepts { connectionId, endUserId } from Login and
-  // CLAIMS the session the webhook created. Retries on 404 while the
-  // webhook is in flight. Saves the returned token, then loads /me.
   const handleLogin = async ({ connectionId, endUserId } = {}) => {
     sessionStorage.removeItem('authError');
 
-    // If neither id is present, we can't claim — surface a useful error.
     if (!connectionId && !endUserId) {
       throw new Error(
-        'Google finished, but the app never received a connection id. ' +
-        'Check that the Nango webhook is configured to /api/webhooks/nango.'
+        'Google finished, but the app never received an id to claim the session.'
       );
     }
 
     let lastError = 'Could not confirm your Google connection. Please try again.';
+    const MAX_ATTEMPTS = 30;
+    const DELAY_MS = 750;
 
-    for (let attempt = 0; attempt < 8; attempt++) {
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
       const res = await fetch(`${API}/api/auth/claim`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -94,16 +91,14 @@ export default function App() {
 
       if (res.ok) {
         const data = await res.json();
-
-        // Persist the freshly-issued app session token.
         localStorage.setItem('sessionToken', data.sessionToken);
         setSession({ token: data.sessionToken, user: data.user });
+        setView(data.user?.role === 'admin' ? 'dashboard' : 'allSet');
         return;
       }
 
       if (res.status === 404) {
-        // Webhook hasn't created the user yet — wait and retry.
-        await new Promise((r) => setTimeout(r, 750));
+        await new Promise((r) => setTimeout(r, DELAY_MS));
         continue;
       }
 

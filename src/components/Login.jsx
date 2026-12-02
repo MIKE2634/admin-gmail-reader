@@ -40,8 +40,6 @@ export default function Login({ onLogin }) {
 
           setConnecting(false);
 
-          // CHANGED: pass BOTH connectionId (if present) and endUserId.
-          // The parent calls /api/auth/claim with whichever it has.
           try {
             await onLogin({
               connectionId: event.connectionId || null,
