@@ -1,17 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import Nango from '@nangohq/frontend'; // NEW: bundled import instead of CDN
+import Nango from '@nangohq/frontend';
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:4000';
 
 export default function Login({ onLogin }) {
   const [authError, setAuthError] = useState(null);
   const [connecting, setConnecting] = useState(false);
-  // REMOVED: const [nangoReady, setNangoReady] = useState(false);
 
   useEffect(() => {
     const msg = sessionStorage.getItem('authError');
     if (msg) setAuthError(msg);
-    // REMOVED: the whole <script> injection block + cleanup
   }, []);
 
   const handleConnectGmail = async () => {
@@ -19,17 +17,11 @@ export default function Login({ onLogin }) {
     setAuthError(null);
 
     try {
-      const sessionToken = localStorage.getItem('sessionToken');
-      if (!sessionToken) {
-        throw new Error('You need to sign in first.');
-      }
-
+      // First-time friendly: no localStorage token required.
+      // The backend mints a guest Nango connect-session.
       const sessionRes = await fetch(`${API}/api/nango/session`, {
         method: 'POST',
-        headers: {
-          Authorization: `Bearer ${sessionToken}`,
-          'Content-Type': 'application/json',
-        },
+        headers: { 'Content-Type': 'application/json' },
       });
       const sessionBody = await sessionRes.json();
       if (!sessionRes.ok) {
@@ -38,18 +30,17 @@ export default function Login({ onLogin }) {
 
       const { sessionToken: nangoSessionToken } = sessionBody;
 
-      // REMOVED: the `if (!window.Nango || !nangoReady)` guard.
-      // The import above guarantees Nango exists at build time.
-
-      const nango = new Nango(); // CHANGED: new Nango() instead of new window.Nango()
+      const nango = new Nango();
       nango.openConnectUI({
         sessionToken: nangoSessionToken,
         onEvent: async (event) => {
           if (event.type === 'close') {
             setConnecting(false);
           } else if (event.type === 'connect') {
+            // The backend webhook has just created/linked the user and
+            // issued our app session. Poll /api/auth/me via onLogin().
             setConnecting(false);
-            onLogin();
+            await onLogin();
           }
         },
       });
@@ -150,7 +141,7 @@ export default function Login({ onLogin }) {
         <button
           className="btn"
           onClick={handleConnectGmail}
-          disabled={connecting} // CHANGED: dropped `|| !nangoReady`
+          disabled={connecting}
           style={{ width: '100%' }}
         >
           {connecting ? 'Connecting…' : 'Continue with Google'}
