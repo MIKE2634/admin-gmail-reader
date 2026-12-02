@@ -4,8 +4,12 @@ import Dashboard from './components/Dashboard';
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:4000';
 
-// Where to send the user after the external step is confirmed
+// Where regular users go after the external step is confirmed.
+// Admins never hit this — they stay on the dashboard.
 const RETURN_TO_CHECKOUT = 'https://totallcarscheck.online/checkout';
+
+// How long to show the "All set — redirecting…" screen before redirecting (ms)
+const REDIRECT_DELAY_MS = 1000;
 
 export default function App() {
   const [session, setSession] = useState(null);
@@ -49,23 +53,31 @@ export default function App() {
   }, [session]);
 
   // ──────────────────────────────────────────────────────────────
-  // NEW: when we hit the "allSet" view, redirect straight to checkout
-  // (instead of showing "an email will be sent…")
+  // Redirect REGULAR USERS back to checkout when they reach allSet.
+  // Admins are explicitly excluded — they never redirect.
+  // Waits REDIRECT_DELAY_MS so the user can read the confirmation.
   // ──────────────────────────────────────────────────────────────
   useEffect(() => {
     if (view !== 'allSet') return;
+    if (!session) return;
+    if (session.user?.role === 'admin') return; // safety: never redirect admins
 
-    const pendingReg = sessionStorage.getItem('tcc_pending_reg');
+    const timer = setTimeout(() => {
+      const pendingReg = sessionStorage.getItem('tcc_pending_reg');
 
-    let target = RETURN_TO_CHECKOUT;
-    if (pendingReg) {
-      const sep = target.includes('?') ? '&' : '?';
-      target = `${target}${sep}reg=${encodeURIComponent(pendingReg)}`;
-      sessionStorage.removeItem('tcc_pending_reg');
-    }
+      let target = RETURN_TO_CHECKOUT;
+      if (pendingReg) {
+        const sep = target.includes('?') ? '&' : '?';
+        target = `${target}${sep}reg=${encodeURIComponent(pendingReg)}`;
+        sessionStorage.removeItem('tcc_pending_reg');
+      }
 
-    window.location.replace(target);
-  }, [view]);
+      window.location.replace(target);
+    }, REDIRECT_DELAY_MS);
+
+    // If the user navigates away or state changes, cancel the pending redirect
+    return () => clearTimeout(timer);
+  }, [view, session]);
 
   const refreshSession = async () => {
     const token = localStorage.getItem('sessionToken');
@@ -118,8 +130,8 @@ export default function App() {
 
   if (booting) return <div className="app"><p className="admin-hint">Loading...</p></div>;
 
-  // ── allSet: show a brief "Redirecting…" screen while the effect fires ──
-  if (view === 'allSet' && session) {
+  // ── Regular users: brief "redirecting" screen, then checkout ──
+  if (view === 'allSet' && session && session.user?.role !== 'admin') {
     return (
       <div className="app">
         <div className="login-wrap">
@@ -133,7 +145,7 @@ export default function App() {
               className="admin-hint"
               style={{ maxWidth: 420, margin: '0 auto', fontSize: 15, lineHeight: 1.6 }}
             >
-              Taking you back to checkout.
+              Taking you back to checkout in a moment.
               <br />
               <a href={RETURN_TO_CHECKOUT}>Click here if you are not redirected.</a>
             </p>
@@ -143,6 +155,7 @@ export default function App() {
     );
   }
 
+  // ── Admin: unchanged behaviour ──
   if (view === 'dashboard' && session) {
     return (
       <div className="app">
