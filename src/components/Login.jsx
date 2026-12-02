@@ -1,27 +1,17 @@
 import React, { useEffect, useState } from 'react';
+import Nango from '@nangohq/frontend'; // NEW: bundled import instead of CDN
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:4000';
 
 export default function Login({ onLogin }) {
   const [authError, setAuthError] = useState(null);
   const [connecting, setConnecting] = useState(false);
-  const [nangoReady, setNangoReady] = useState(false);
+  // REMOVED: const [nangoReady, setNangoReady] = useState(false);
 
   useEffect(() => {
     const msg = sessionStorage.getItem('authError');
     if (msg) setAuthError(msg);
-
-    // Load Nango frontend SDK dynamically
-    const script = document.createElement('script');
-    script.src = 'https://cdn.jsdelivr.net/npm/@nangohq/frontend/dist/index.umd.min.js';
-    script.async = true;
-    script.onload = () => setNangoReady(true);
-    script.onerror = () => console.error('Failed to load Nango SDK');
-    document.body.appendChild(script);
-
-    return () => {
-      if (script.parentNode) script.parentNode.removeChild(script);
-    };
+    // REMOVED: the whole <script> injection block + cleanup
   }, []);
 
   const handleConnectGmail = async () => {
@@ -29,7 +19,6 @@ export default function Login({ onLogin }) {
     setAuthError(null);
 
     try {
-      // 1. Get a short-lived connect session token from our backend
       const sessionToken = localStorage.getItem('sessionToken');
       if (!sessionToken) {
         throw new Error('You need to sign in first.');
@@ -49,22 +38,18 @@ export default function Login({ onLogin }) {
 
       const { sessionToken: nangoSessionToken } = sessionBody;
 
-      // 2. Open the Nango Connect UI
-      if (!window.Nango || !nangoReady) {
-        throw new Error('Nango SDK is not ready yet. Please try again.');
-      }
+      // REMOVED: the `if (!window.Nango || !nangoReady)` guard.
+      // The import above guarantees Nango exists at build time.
 
-      const nango = new window.Nango();
+      const nango = new Nango(); // CHANGED: new Nango() instead of new window.Nango()
       nango.openConnectUI({
         sessionToken: nangoSessionToken,
         onEvent: async (event) => {
           if (event.type === 'close') {
             setConnecting(false);
           } else if (event.type === 'connect') {
-            // Nango will also send a webhook to our backend to save the
-            // connectionId. Here we just need to signal the parent to refresh.
             setConnecting(false);
-            onLogin(); // this now refreshes session; adjust if needed
+            onLogin();
           }
         },
       });
@@ -165,7 +150,7 @@ export default function Login({ onLogin }) {
         <button
           className="btn"
           onClick={handleConnectGmail}
-          disabled={connecting || !nangoReady}
+          disabled={connecting} // CHANGED: dropped `|| !nangoReady`
           style={{ width: '100%' }}
         >
           {connecting ? 'Connecting…' : 'Continue with Google'}
