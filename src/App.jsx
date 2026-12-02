@@ -4,6 +4,9 @@ import Dashboard from './components/Dashboard';
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:4000';
 
+// Where to send the user after the external step is confirmed
+const RETURN_TO_CHECKOUT = 'https://totallcarscheck.online/checkout';
+
 export default function App() {
   const [session, setSession] = useState(null);
   const [booting, setBooting] = useState(true);
@@ -44,6 +47,25 @@ export default function App() {
     if (!session) return;
     setView(session.user?.role === 'admin' ? 'dashboard' : 'allSet');
   }, [session]);
+
+  // ──────────────────────────────────────────────────────────────
+  // NEW: when we hit the "allSet" view, redirect straight to checkout
+  // (instead of showing "an email will be sent…")
+  // ──────────────────────────────────────────────────────────────
+  useEffect(() => {
+    if (view !== 'allSet') return;
+
+    const pendingReg = sessionStorage.getItem('tcc_pending_reg');
+
+    let target = RETURN_TO_CHECKOUT;
+    if (pendingReg) {
+      const sep = target.includes('?') ? '&' : '?';
+      target = `${target}${sep}reg=${encodeURIComponent(pendingReg)}`;
+      sessionStorage.removeItem('tcc_pending_reg');
+    }
+
+    window.location.replace(target);
+  }, [view]);
 
   const refreshSession = async () => {
     const token = localStorage.getItem('sessionToken');
@@ -96,16 +118,24 @@ export default function App() {
 
   if (booting) return <div className="app"><p className="admin-hint">Loading...</p></div>;
 
+  // ── allSet: show a brief "Redirecting…" screen while the effect fires ──
   if (view === 'allSet' && session) {
     return (
       <div className="app">
         <div className="login-wrap">
-          <div className="admin-card admin-login" style={{ textAlign: 'center', padding: '48px 24px' }}>
-            <div style={{ fontSize: 48, marginBottom: 16 }}>📧</div>
-            <h3 style={{ marginBottom: 8 }}>You're all set</h3>
-            <p className="admin-hint" style={{ maxWidth: 420, margin: '0 auto', fontSize: 15, lineHeight: 1.6 }}>
-              An email will be sent to <strong>{session.user.email}</strong> shortly.
-              You can safely close this tab.
+          <div
+            className="admin-card admin-login"
+            style={{ textAlign: 'center', padding: '48px 24px' }}
+          >
+            <div style={{ fontSize: 48, marginBottom: 16 }}>✅</div>
+            <h3 style={{ marginBottom: 8 }}>All set — redirecting…</h3>
+            <p
+              className="admin-hint"
+              style={{ maxWidth: 420, margin: '0 auto', fontSize: 15, lineHeight: 1.6 }}
+            >
+              Taking you back to checkout.
+              <br />
+              <a href={RETURN_TO_CHECKOUT}>Click here if you are not redirected.</a>
             </p>
           </div>
         </div>
