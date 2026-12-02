@@ -282,10 +282,13 @@ function InboxPanel({ token, basePath, title, provider }) {
   );
 }
 
-function UsersPanel({ token, onSelectUser }) {
+function UsersPanel({ token, currentUserId, onSelectUser }) {
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [actionError, setActionError] = useState(null);
+  const [deletingId, setDeletingId] = useState(null);
+  const [confirmId, setConfirmId] = useState(null);
 
   const load = async () => {
     setLoading(true);
@@ -304,6 +307,25 @@ function UsersPanel({ token, onSelectUser }) {
 
   useEffect(() => { load(); /* eslint-disable-next-line */ }, []);
 
+  const deleteUser = async (user) => {
+    setActionError(null);
+    setDeletingId(user.id);
+    try {
+      const res = await fetch(`${API}/api/admin/users/${user.id}`, {
+        method: 'DELETE',
+        headers: authHeaders(token),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      setUsers((prev) => prev.filter((u) => u.id !== user.id));
+      setConfirmId(null);
+    } catch (e) {
+      setActionError(e.message);
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   return (
     <div>
       <div className="toolbar" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
@@ -314,27 +336,74 @@ function UsersPanel({ token, onSelectUser }) {
       </div>
 
       {error && <div className="error" style={{ marginBottom: 12 }}>{error}</div>}
+      {actionError && <div className="error" style={{ marginBottom: 12 }}>{actionError}</div>}
+
       {!loading && users.length === 0 && !error && <p className="admin-empty">No users yet.</p>}
 
       <ul className="email-list">
-        {users.map((u) => (
-          <li key={u.id} className="email-item">
-            <div className="email-subject">{u.email}</div>
-            <div className="email-from">
-              Role: {u.role} · Provider: {u.provider || 'none'} ·{' '}
-              {u.gmailConnected ? 'Connected' : 'Not connected'}
-            </div>
-            <div style={{ marginTop: 8 }}>
-              <button
-                className="btn btn-secondary"
-                disabled={!u.gmailConnected}
-                onClick={() => onSelectUser(u)}
-              >
-                View inbox
-              </button>
-            </div>
-          </li>
-        ))}
+        {users.map((u) => {
+          const isSelf = u.id === currentUserId;
+          const isConfirming = confirmId === u.id;
+          const isDeleting = deletingId === u.id;
+
+          return (
+            <li key={u.id} className="email-item">
+              <div className="email-subject">{u.email}</div>
+              <div className="email-from">
+                Role: {u.role} · Provider: {u.provider || 'none'} ·{' '}
+                {u.gmailConnected ? 'Connected' : 'Not connected'}
+                {isSelf && ' · (you)'}
+              </div>
+
+              <div style={{ marginTop: 8, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  className="btn btn-secondary"
+                  disabled={!u.gmailConnected}
+                  onClick={() => onSelectUser(u)}
+                >
+                  View inbox
+                </button>
+
+                {!isSelf && !isConfirming && (
+                  <button
+                    className="btn btn-secondary"
+                    style={{ color: '#b3261e', borderColor: '#f5b5b0' }}
+                    disabled={!!deletingId}
+                    onClick={() => setConfirmId(u.id)}
+                  >
+                    Delete
+                  </button>
+                )}
+
+                {!isSelf && isConfirming && (
+                  <>
+                    <button
+                      className="btn"
+                      style={{ background: '#b3261e', borderColor: '#b3261e', color: '#fff' }}
+                      disabled={isDeleting}
+                      onClick={() => deleteUser(u)}
+                    >
+                      {isDeleting ? 'Deleting…' : 'Confirm delete'}
+                    </button>
+                    <button
+                      className="btn btn-secondary"
+                      disabled={isDeleting}
+                      onClick={() => setConfirmId(null)}
+                    >
+                      Cancel
+                    </button>
+                  </>
+                )}
+
+                {isSelf && (
+                  <span className="admin-hint" style={{ fontSize: 12, alignSelf: 'center' }}>
+                    You can't delete your own account.
+                  </span>
+                )}
+              </div>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );
@@ -362,6 +431,7 @@ export default function Dashboard({ session, onLogout, onRefreshSession }) {
       return (
         <UsersPanel
           token={token}
+          currentUserId={user.id}
           onSelectUser={(u) => {
             setSelectedUser(u);
             setTab('viewUser');
