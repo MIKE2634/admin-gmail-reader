@@ -9,31 +9,22 @@ export default function App() {
   const [booting, setBooting] = useState(true);
   const [view, setView] = useState('loading'); // loading | login | allSet | dashboard
 
+  // Fetch the current user from the backend using the stored token.
+  const fetchMe = async (token) => {
+    const r = await fetch(`${API}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!r.ok) return null;
+    const data = await r.json();
+    return data.user || null;
+  };
+
   // Bootstrap on mount
   useEffect(() => {
+    // Clean up any leftover Nango-era query params (in case of old bookmarks)
     const params = new URLSearchParams(window.location.search);
-    const status = params.get('auth');
-    const token = params.get('token');
-    const reason = params.get('reason');
-
-    if (status === 'success' && token) {
-      localStorage.setItem('sessionToken', token);
+    if (params.has('auth') || params.has('token') || params.has('reason')) {
       window.history.replaceState({}, '', window.location.pathname);
-    } else if (status === 'error') {
-      window.history.replaceState({}, '', window.location.pathname);
-      localStorage.removeItem('sessionToken');
-
-      // Surface a specific retry hint when the user unticked the Gmail checkbox
-      if (reason === 'insufficient_scope' || reason === 'cannot_read_emails') {
-        sessionStorage.setItem(
-          'authError',
-          'Email access is required. Please leave the checkbox ticked on the next screen.'
-        );
-      }
-
-      setView('login');
-      setBooting(false);
-      return;
     }
 
     const saved = localStorage.getItem('sessionToken');
@@ -43,19 +34,13 @@ export default function App() {
       return;
     }
 
-    fetch(`${API}/api/auth/me`, {
-      headers: { Authorization: `Bearer ${saved}` },
-    })
-      .then(async (r) => {
-        if (!r.ok) {
+    fetchMe(saved)
+      .then((user) => {
+        if (user) setSession({ token: saved, user });
+        else {
           localStorage.removeItem('sessionToken');
-          return null;
+          setView('login');
         }
-        return r.json();
-      })
-      .then((data) => {
-        if (data) setSession({ token: saved, user: data.user });
-        else setView('login');
       })
       .catch(() => {
         localStorage.removeItem('sessionToken');
@@ -75,9 +60,26 @@ export default function App() {
     }
   }, [session]);
 
+  // Refresh the session's user object (e.g. after Nango connects Gmail).
+  const refreshSession = async () => {
+    const token = localStorage.getItem('sessionToken');
+    if (!token) return;
+    try {
+      const user = await fetchMe(token);
+      if (user) {
+        setSession((prev) => (prev ? { ...prev, user } : { token, user }));
+      }
+    } catch (e) {
+      console.error('refreshSession failed', e);
+    }
+  };
+
   const handleLogin = () => {
+    // Login component handles the Nango Connect UI and calls onLogin when
+    // authorization succeeds. onLogin = refreshSession, so we pick up the
+    // new gmailConnected flag.
     sessionStorage.removeItem('authError');
-    window.location.href = `${API}/api/auth/google/start`;
+    refreshSession();
   };
 
   if (booting) {
@@ -106,6 +108,7 @@ export default function App() {
       <div className="app">
         <Dashboard
           session={session}
+          onRefreshSession={refreshSession}
           onLogout={async () => {
             const token = localStorage.getItem('sessionToken');
             if (token) {
