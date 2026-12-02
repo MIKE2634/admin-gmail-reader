@@ -19,18 +19,12 @@ export default function App() {
   };
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.has('auth') || params.has('token') || params.has('reason')) {
-      window.history.replaceState({}, '', window.location.pathname);
-    }
-
     const saved = localStorage.getItem('sessionToken');
     if (!saved) {
       setView('login');
       setBooting(false);
       return;
     }
-
     fetchMe(saved)
       .then((user) => {
         if (user) setSession({ token: saved, user });
@@ -48,12 +42,8 @@ export default function App() {
 
   useEffect(() => {
     if (!session) return;
-
-    if (session.user?.role === 'admin') {
-      setView('dashboard');
-    } else {
-      setView('allSet');
-    }
+    // ADMIN -> dashboard. USER -> allSet. No exceptions.
+    setView(session.user?.role === 'admin' ? 'dashboard' : 'allSet');
   }, [session]);
 
   const refreshSession = async () => {
@@ -61,9 +51,7 @@ export default function App() {
     if (!token) return;
     try {
       const user = await fetchMe(token);
-      if (user) {
-        setSession((prev) => (prev ? { ...prev, user } : { token, user }));
-      }
+      if (user) setSession((prev) => (prev ? { ...prev, user } : { token, user }));
     } catch (e) {
       console.error('refreshSession failed', e);
     }
@@ -71,11 +59,8 @@ export default function App() {
 
   const handleLogin = async ({ connectionId, endUserId } = {}) => {
     sessionStorage.removeItem('authError');
-
     if (!connectionId && !endUserId) {
-      throw new Error(
-        'Google finished, but the app never received an id to claim the session.'
-      );
+      throw new Error('Google finished, but the app never received an id to claim the session.');
     }
 
     let lastError = 'Could not confirm your Google connection. Please try again.';
@@ -110,9 +95,7 @@ export default function App() {
     throw new Error(lastError);
   };
 
-  if (booting) {
-    return <div className="app"><p className="admin-hint">Loading...</p></div>;
-  }
+  if (booting) return <div className="app"><p className="admin-hint">Loading...</p></div>;
 
   if (view === 'allSet' && session) {
     return (

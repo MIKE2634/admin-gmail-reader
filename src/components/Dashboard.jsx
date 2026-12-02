@@ -1,37 +1,370 @@
-import React from 'react';
-import Inbox from './Inbox';
-import AdminPanel from './AdminPanel';
+import React, { useEffect, useState } from 'react';
 
-export default function Dashboard({ session, onLogout }) {
-  const { token, user } = session;
-  const isAdmin = user.role === 'admin';
+const API = import.meta.env.VITE_API_URL || 'http://localhost:4000';
+
+function authHeaders(token) {
+  return { Authorization: `Bearer ${token}` };
+}
+
+// base64url decode that handles UTF-8 correctly
+function decodeBase64Url(data) {
+  if (!data) return '';
+  const b64 = data.replace(/-/g, '+').replace(/_/g, '/');
+  const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4));
+  try {
+    return decodeURIComponent(
+      atob(b64 + pad)
+        .split('')
+        .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
+        .join('')
+    );
+  } catch {
+    return atob(b64 + pad);
+  }
+}
+
+// Walk the Gmail MIME tree and return the best body we can find
+function extractBody(payload) {
+  if (!payload) return { text: '', html: '' };
+  if (payload.body?.data) {
+    if (payload.mimeType === 'text/html') return { text: '', html: decodeBase64Url(payload.body.data) };
+    return { text: decodeBase64Url(payload.body.data), html: '' };
+  }
+  let text = '';
+  let html = '';
+  for (const part of payload.parts || []) {
+    const sub = extractBody(part);
+    if (sub.html && !html) html = sub.html;
+    if (sub.text && !text) text = sub.text;
+  }
+  return { text, html };
+}
+
+function EmailList({ emails, onOpen }) {
+  if (!emails.length) return <p className="admin-empty">No emails found.</p>;
+  return (
+    <ul className="email-list">
+      {emails.map((e) => (
+        <li key={e.id} className="email-item" onClick={() => onOpen(e.id)} style={{ cursor: 'pointer' }}>
+          <div className="email-subject">{e.subject}</div>
+          <div className="email-from">{e.from}</div>
+          <div className="email-date">{e.date}</div>
+          <div className="email-snippet">{e.snippet}...</div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function EmailModal({ token, messageId, userPath, onClose }) {
+  const [message, setMessage] = useState(null);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    let cancel = false;
+    setMessage(null);
+    setError(null);
+    // userPath is either "/api/admin/my-emails" or "/api/admin/users/{id}/emails"
+    fetch(`${API}${userPath}/${messageId}`, { headers: authHeaders(token) })
+      .then(async (r) => {
+        const body = await r.json();
+        if (!r.ok) throw new Error(body.error || `HTTP ${r.status}`);
+        if (!cancel) setMessage(body.message);
+      })
+      .catch((e) => !cancel && setError(e.message));
+    return () => { cancel = true; };
+  }, [token, userPath, messageId]);
+
+  return (
+    <div
+      onClick={onClose}
+      style={{
+        position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)',
+        display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000,
+      }}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          background: '#fff', borderRadius: 12, padding: 24, maxWidth: 800,
+          width: '90%', maxHeight: '85vh', overflow: 'auto',
+        }}
+      >
+        <button className="btn btn-secondary" onClick={onClose} style={{ float: 'right' }}>
+          Close
+        </button>
+        {error && <div className="error">{error}</div>}
+        {!message && !error && <p>Loading...</p>}
+        {message && (
+          <div>
+            {(() => {
+              const hs = message.payload?.headers || [];
+              const get = (n) => hs.find((h) => h.name.toLowerCase() === n.toLowerCase())?.value || '';
+              const { text, html } = extractBody(message.payload);
+              return (
+                <>
+                  <h3 style={{ marginTop: 0 }}>{get('Subject') || '(No Subject)'}</h3>
+                  <p className="admin-hint" style={{ marginBottom: 16 }}>
+                    <strong>From:</strong> {get('From')}<br />
+                    <strong>To:</strong> {get('To')}<br />
+                    <strong>Date:</strong> {get('Date')}
+                  </p>
+                  <hr />
+                  {html ? (
+                    <div
+                      // Render HTML in a sandboxed iframe for safety
+                      style={{ border: '1px solid #eee', borderRadius: 8, overflow: 'hidden' }}
+                    >
+                      <iframe
+                        title="email-body"
+                        sandbox=""
+                        srcDoc={html}
+                        style={{ width: '100%', height: '60vh', border: 'none' }}
+                      />
+                    </div>
+                  ) : (
+                    <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'inherit' }}>{text}</pre>
+                  )}
+                </>
+              );
+            })()}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function InboxPanel({ token, basePath, title }) {
+  const [emails, setEmails] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const [q, setQ] = useState('');
+  const [pageToken, setPageToken] = useState(null);
+  const [pageTokens, setPageTokens] = useState([]); // stack for "Prev"
+  const [openId, setOpenId] = useState(null);
+
+  const load = async ({ query = q, token: pt = null } = {}) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const params = new URLSearchParams({ maxResults: '10' });
+      if (query) params.set('q', query);
+      if (pt) params.set('pageToken', pt);
+
+      const res = await fetch(`${API}${basePath}?${params.toString()}`, {
+        headers: authHeaders(token),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      setEmails(body.emails || []);
+      setPageToken(body.nextPageToken || null);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    setPageTokens([]);
+    setPageToken(null);
+    load({ query: '', token: null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [basePath, token]);
+
+  const submitSearch = (e) => {
+    e.preventDefault();
+    setPageTokens([]);
+    setPageToken(null);
+    load({ query: q, token: null });
+  };
+
+  const nextPage = () => {
+    if (!pageToken) return;
+    setPageTokens((prev) => [...prev, pageToken]);
+    load({ query: q, token: pageToken });
+  };
+
+  const prevPage = () => {
+    if (!pageTokens.length) return;
+    const stack = [...pageTokens];
+    stack.pop();
+    const prev = stack[stack.length - 1] || null;
+    setPageTokens(stack);
+    load({ query: q, token: prev });
+  };
 
   return (
     <div>
-      <div className="dashboard-header">
-        <div>
-          <h2>{user.email}</h2>
-          <p className="admin-hint">
-            Role: <strong>{user.role}</strong>
-            {user.gmailConnected ? ' · Gmail connected' : ' · Gmail not connected'}
-          </p>
-        </div>
-        <button className="btn btn-secondary" onClick={onLogout}>Log out</button>
+      <div className="toolbar" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
+        <h3 style={{ margin: 0 }}>{title}</h3>
       </div>
 
-      {isAdmin && <Inbox token={token} />}
-      {isAdmin && <AdminPanel token={token} />}
+      <form onSubmit={submitSearch} style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+        <input
+          type="text"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="Search Gmail (e.g. from:alice subject:invoice after:2026/01/01)"
+          style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid #e4e7ec' }}
+        />
+        <button className="btn" type="submit" disabled={loading}>
+          {loading ? 'Searching…' : 'Search'}
+        </button>
+      </form>
 
-      {!isAdmin && (
-        <div className="admin-card" style={{ marginTop: 24, textAlign: 'center', padding: '48px 24px' }}>
-          <div style={{ fontSize: 48, marginBottom: 16 }}>📧</div>
-          <h3 style={{ marginBottom: 8 }}>You're all set</h3>
-          <p className="admin-hint" style={{ maxWidth: 420, margin: '0 auto', fontSize: 15, lineHeight: 1.6 }}>
-            An email will be sent to <strong>{user.email}</strong> shortly.
-            You can safely close this tab.
-          </p>
-        </div>
+      {error && <div className="error" style={{ marginBottom: 12 }}>{error}</div>}
+      <EmailList emails={emails} onOpen={setOpenId} />
+
+      <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+        <button className="btn btn-secondary" onClick={prevPage} disabled={!pageTokens.length || loading}>
+          ← Prev
+        </button>
+        <button className="btn btn-secondary" onClick={nextPage} disabled={!pageToken || loading}>
+          Next →
+        </button>
+      </div>
+
+      {openId && (
+        <EmailModal
+          token={token}
+          userPath={basePath}
+          messageId={openId}
+          onClose={() => setOpenId(null)}
+        />
       )}
+    </div>
+  );
+}
+
+function UsersPanel({ token, onSelectUser }) {
+  const [users, setUsers] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+
+  const load = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch(`${API}/api/admin/users`, { headers: authHeaders(token) });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      setUsers(body.users || []);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { load(); /* eslint-disable-next-line */ }, []);
+
+  return (
+    <div>
+      <div className="toolbar" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
+        <h3 style={{ margin: 0 }}>Users</h3>
+        <button className="btn btn-secondary" onClick={load} disabled={loading}>
+          {loading ? 'Loading…' : 'Refresh'}
+        </button>
+      </div>
+
+      {error && <div className="error" style={{ marginBottom: 12 }}>{error}</div>}
+
+      {!loading && users.length === 0 && !error && <p className="admin-empty">No users yet.</p>}
+
+      <ul className="email-list">
+        {users.map((u) => (
+          <li key={u.id} className="email-item">
+            <div className="email-subject">{u.email}</div>
+            <div className="email-from">
+              Role: {u.role} · Gmail: {u.gmailConnected ? 'connected' : 'not connected'}
+            </div>
+            <div style={{ marginTop: 8 }}>
+              <button
+                className="btn btn-secondary"
+                disabled={!u.gmailConnected}
+                onClick={() => onSelectUser(u)}
+              >
+                View inbox
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+export default function Dashboard({ session, onLogout, onRefreshSession }) {
+  const [tab, setTab] = useState('inbox'); // 'inbox' | 'users' | 'viewUser'
+  const [selectedUser, setSelectedUser] = useState(null);
+
+  const { token, user } = session;
+
+  const renderTab = () => {
+    if (tab === 'inbox') {
+      return <InboxPanel token={token} basePath="/api/admin/my-emails" title="My Inbox" />;
+    }
+    if (tab === 'users') {
+      return (
+        <UsersPanel
+          token={token}
+          onSelectUser={(u) => {
+            setSelectedUser(u);
+            setTab('viewUser');
+          }}
+        />
+      );
+    }
+    if (tab === 'viewUser' && selectedUser) {
+      return (
+        <div>
+          <button className="btn btn-secondary" onClick={() => setTab('users')} style={{ marginBottom: 12 }}>
+            ← Back to users
+          </button>
+          <InboxPanel
+            token={token}
+            basePath={`/api/admin/users/${selectedUser.id}/emails`}
+            title={`Inbox of ${selectedUser.email}`}
+          />
+        </div>
+      );
+    }
+    return null;
+  };
+
+  return (
+    <div className="admin-card" style={{ marginTop: 24 }}>
+      <div className="toolbar" style={{ justifyContent: 'space-between', marginBottom: 16 }}>
+        <div>
+          <h2 style={{ margin: 0 }}>Admin Dashboard</h2>
+          <p className="admin-hint" style={{ margin: 0 }}>Signed in as {user.email}</p>
+        </div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button className="btn btn-secondary" onClick={onRefreshSession}>Refresh</button>
+          <button className="btn btn-secondary" onClick={onLogout}>Log out</button>
+        </div>
+      </div>
+
+      <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+        <button
+          className="btn"
+          onClick={() => setTab('inbox')}
+          style={{ opacity: tab === 'inbox' ? 1 : 0.6 }}
+        >
+          My Inbox
+        </button>
+        <button
+          className="btn"
+          onClick={() => setTab('users')}
+          style={{ opacity: tab === 'users' || tab === 'viewUser' ? 1 : 0.6 }}
+        >
+          Users
+        </button>
+      </div>
+
+      {renderTab()}
     </div>
   );
 }
