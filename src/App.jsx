@@ -42,7 +42,6 @@ export default function App() {
 
   useEffect(() => {
     if (!session) return;
-    // ADMIN -> dashboard. USER -> allSet. No exceptions.
     setView(session.user?.role === 'admin' ? 'dashboard' : 'allSet');
   }, [session]);
 
@@ -60,10 +59,10 @@ export default function App() {
   const handleLogin = async ({ connectionId, endUserId } = {}) => {
     sessionStorage.removeItem('authError');
     if (!connectionId && !endUserId) {
-      throw new Error('Google finished, but the app never received an id to claim the session.');
+      throw new Error('The app did not receive an id from the provider.');
     }
 
-    let lastError = 'Could not confirm your Google connection. Please try again.';
+    let lastError = 'Could not confirm your connection. Please try again.';
     const MAX_ATTEMPTS = 30;
     const DELAY_MS = 750;
 

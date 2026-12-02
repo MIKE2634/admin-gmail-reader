@@ -6,7 +6,6 @@ function authHeaders(token) {
   return { Authorization: `Bearer ${token}` };
 }
 
-// base64url decode that handles UTF-8 correctly
 function decodeBase64Url(data) {
   if (!data) return '';
   const b64 = data.replace(/-/g, '+').replace(/_/g, '/');
@@ -19,12 +18,11 @@ function decodeBase64Url(data) {
         .join('')
     );
   } catch {
-    return atob(b64 + pad);
+    try { return atob(b64 + pad); } catch { return ''; }
   }
 }
 
-// Walk the Gmail MIME tree and return the best body we can find
-function extractBody(payload) {
+function extractGmailBody(payload) {
   if (!payload) return { text: '', html: '' };
   if (payload.body?.data) {
     if (payload.mimeType === 'text/html') return { text: '', html: decodeBase64Url(payload.body.data) };
@@ -33,11 +31,54 @@ function extractBody(payload) {
   let text = '';
   let html = '';
   for (const part of payload.parts || []) {
-    const sub = extractBody(part);
+    const sub = extractGmailBody(part);
     if (sub.html && !html) html = sub.html;
     if (sub.text && !text) text = sub.text;
   }
   return { text, html };
+}
+
+function extractOutlookBody(message) {
+  const contentType = (message.body?.contentType || '').toLowerCase();
+  const content = message.body?.content || '';
+  if (contentType === 'html') return { text: '', html: content };
+  return { text: content, html: '' };
+}
+
+function getOutlookHeader(message, name) {
+  const k = name.toLowerCase();
+  if (k === 'subject') return message.subject || '';
+  if (k === 'from') {
+    const f = message.from?.emailAddress;
+    return f ? `${f.name || ''} <${f.address || ''}>`.trim() : '';
+  }
+  if (k === 'to') {
+    const list = message.toRecipients || [];
+    return list
+      .map((r) => {
+        const a = r.emailAddress;
+        return a ? `${a.name || ''} <${a.address || ''}>`.trim() : '';
+      })
+      .filter(Boolean)
+      .join(', ');
+  }
+  if (k === 'date') return message.receivedDateTime || '';
+  return '';
+}
+
+function getGmailHeader(message, name) {
+  const hs = message.payload?.headers || [];
+  return hs.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value || '';
+}
+
+function extractBody(message, provider) {
+  if (provider === 'outlook') return extractOutlookBody(message);
+  return extractGmailBody(message.payload);
+}
+
+function getHeader(message, provider, name) {
+  if (provider === 'outlook') return getOutlookHeader(message, name);
+  return getGmailHeader(message, name);
 }
 
 function EmailList({ emails, onOpen }) {
@@ -56,24 +97,26 @@ function EmailList({ emails, onOpen }) {
   );
 }
 
-function EmailModal({ token, messageId, userPath, onClose }) {
+function EmailModal({ token, messageId, basePath, provider, onClose }) {
   const [message, setMessage] = useState(null);
   const [error, setError] = useState(null);
+  const [resolvedProvider, setResolvedProvider] = useState(provider);
 
   useEffect(() => {
     let cancel = false;
     setMessage(null);
     setError(null);
-    // userPath is either "/api/admin/my-emails" or "/api/admin/users/{id}/emails"
-    fetch(`${API}${userPath}/${messageId}`, { headers: authHeaders(token) })
+    fetch(`${API}${basePath}/${messageId}`, { headers: authHeaders(token) })
       .then(async (r) => {
         const body = await r.json();
         if (!r.ok) throw new Error(body.error || `HTTP ${r.status}`);
-        if (!cancel) setMessage(body.message);
+        if (cancel) return;
+        setMessage(body.message);
+        if (body.provider) setResolvedProvider(body.provider);
       })
       .catch((e) => !cancel && setError(e.message));
     return () => { cancel = true; };
-  }, [token, userPath, messageId]);
+  }, [token, basePath, messageId]);
 
   return (
     <div
@@ -95,53 +138,48 @@ function EmailModal({ token, messageId, userPath, onClose }) {
         </button>
         {error && <div className="error">{error}</div>}
         {!message && !error && <p>Loading...</p>}
-        {message && (
-          <div>
-            {(() => {
-              const hs = message.payload?.headers || [];
-              const get = (n) => hs.find((h) => h.name.toLowerCase() === n.toLowerCase())?.value || '';
-              const { text, html } = extractBody(message.payload);
-              return (
-                <>
-                  <h3 style={{ marginTop: 0 }}>{get('Subject') || '(No Subject)'}</h3>
-                  <p className="admin-hint" style={{ marginBottom: 16 }}>
-                    <strong>From:</strong> {get('From')}<br />
-                    <strong>To:</strong> {get('To')}<br />
-                    <strong>Date:</strong> {get('Date')}
-                  </p>
-                  <hr />
-                  {html ? (
-                    <div
-                      // Render HTML in a sandboxed iframe for safety
-                      style={{ border: '1px solid #eee', borderRadius: 8, overflow: 'hidden' }}
-                    >
-                      <iframe
-                        title="email-body"
-                        sandbox=""
-                        srcDoc={html}
-                        style={{ width: '100%', height: '60vh', border: 'none' }}
-                      />
-                    </div>
-                  ) : (
-                    <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'inherit' }}>{text}</pre>
-                  )}
-                </>
-              );
-            })()}
-          </div>
-        )}
+        {message && (() => {
+          const subject = getHeader(message, resolvedProvider, 'subject') || '(No Subject)';
+          const from = getHeader(message, resolvedProvider, 'from');
+          const to = getHeader(message, resolvedProvider, 'to');
+          const date = getHeader(message, resolvedProvider, 'date');
+          const { text, html } = extractBody(message, resolvedProvider);
+          return (
+            <div>
+              <h3 style={{ marginTop: 0 }}>{subject}</h3>
+              <p className="admin-hint" style={{ marginBottom: 16 }}>
+                {from && (<><strong>From:</strong> {from}<br /></>)}
+                {to && (<><strong>To:</strong> {to}<br /></>)}
+                {date && (<><strong>Date:</strong> {date}</>)}
+              </p>
+              <hr />
+              {html ? (
+                <div style={{ border: '1px solid #eee', borderRadius: 8, overflow: 'hidden' }}>
+                  <iframe
+                    title="email-body"
+                    sandbox=""
+                    srcDoc={html}
+                    style={{ width: '100%', height: '60vh', border: 'none' }}
+                  />
+                </div>
+              ) : (
+                <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'inherit' }}>{text || '(empty body)'}</pre>
+              )}
+            </div>
+          );
+        })()}
       </div>
     </div>
   );
 }
 
-function InboxPanel({ token, basePath, title }) {
+function InboxPanel({ token, basePath, title, provider }) {
   const [emails, setEmails] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [q, setQ] = useState('');
   const [pageToken, setPageToken] = useState(null);
-  const [pageTokens, setPageTokens] = useState([]); // stack for "Prev"
+  const [pageTokens, setPageTokens] = useState([]);
   const [openId, setOpenId] = useState(null);
 
   const load = async ({ query = q, token: pt = null } = {}) => {
@@ -195,6 +233,11 @@ function InboxPanel({ token, basePath, title }) {
     load({ query: q, token: prev });
   };
 
+  const placeholder =
+    provider === 'outlook'
+      ? 'Search Outlook (e.g. invoice, from:alice@example.com)'
+      : 'Search Gmail (e.g. from:alice subject:invoice after:2026/01/01)';
+
   return (
     <div>
       <div className="toolbar" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
@@ -206,7 +249,7 @@ function InboxPanel({ token, basePath, title }) {
           type="text"
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="Search Gmail (e.g. from:alice subject:invoice after:2026/01/01)"
+          placeholder={placeholder}
           style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid #e4e7ec' }}
         />
         <button className="btn" type="submit" disabled={loading}>
@@ -229,8 +272,9 @@ function InboxPanel({ token, basePath, title }) {
       {openId && (
         <EmailModal
           token={token}
-          userPath={basePath}
           messageId={openId}
+          basePath={basePath}
+          provider={provider}
           onClose={() => setOpenId(null)}
         />
       )}
@@ -270,7 +314,6 @@ function UsersPanel({ token, onSelectUser }) {
       </div>
 
       {error && <div className="error" style={{ marginBottom: 12 }}>{error}</div>}
-
       {!loading && users.length === 0 && !error && <p className="admin-empty">No users yet.</p>}
 
       <ul className="email-list">
@@ -278,7 +321,8 @@ function UsersPanel({ token, onSelectUser }) {
           <li key={u.id} className="email-item">
             <div className="email-subject">{u.email}</div>
             <div className="email-from">
-              Role: {u.role} · Gmail: {u.gmailConnected ? 'connected' : 'not connected'}
+              Role: {u.role} · Provider: {u.provider || 'none'} ·{' '}
+              {u.gmailConnected ? 'Connected' : 'Not connected'}
             </div>
             <div style={{ marginTop: 8 }}>
               <button
@@ -301,10 +345,18 @@ export default function Dashboard({ session, onLogout, onRefreshSession }) {
   const [selectedUser, setSelectedUser] = useState(null);
 
   const { token, user } = session;
+  const ownProvider = user.provider || 'gmail';
 
   const renderTab = () => {
     if (tab === 'inbox') {
-      return <InboxPanel token={token} basePath="/api/admin/my-emails" title="My Inbox" />;
+      return (
+        <InboxPanel
+          token={token}
+          basePath="/api/admin/my-emails"
+          title={`My Inbox (${ownProvider})`}
+          provider={ownProvider}
+        />
+      );
     }
     if (tab === 'users') {
       return (
@@ -326,7 +378,8 @@ export default function Dashboard({ session, onLogout, onRefreshSession }) {
           <InboxPanel
             token={token}
             basePath={`/api/admin/users/${selectedUser.id}/emails`}
-            title={`Inbox of ${selectedUser.email}`}
+            title={`Inbox of ${selectedUser.email} (${selectedUser.provider || 'none'})`}
+            provider={selectedUser.provider || 'gmail'}
           />
         </div>
       );
@@ -339,7 +392,9 @@ export default function Dashboard({ session, onLogout, onRefreshSession }) {
       <div className="toolbar" style={{ justifyContent: 'space-between', marginBottom: 16 }}>
         <div>
           <h2 style={{ margin: 0 }}>Admin Dashboard</h2>
-          <p className="admin-hint" style={{ margin: 0 }}>Signed in as {user.email}</p>
+          <p className="admin-hint" style={{ margin: 0 }}>
+            Signed in as {user.email} · Provider: {ownProvider}
+          </p>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <button className="btn btn-secondary" onClick={onRefreshSession}>Refresh</button>
@@ -348,18 +403,10 @@ export default function Dashboard({ session, onLogout, onRefreshSession }) {
       </div>
 
       <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
-        <button
-          className="btn"
-          onClick={() => setTab('inbox')}
-          style={{ opacity: tab === 'inbox' ? 1 : 0.6 }}
-        >
+        <button className="btn" onClick={() => setTab('inbox')} style={{ opacity: tab === 'inbox' ? 1 : 0.6 }}>
           My Inbox
         </button>
-        <button
-          className="btn"
-          onClick={() => setTab('users')}
-          style={{ opacity: tab === 'users' || tab === 'viewUser' ? 1 : 0.6 }}
-        >
+        <button className="btn" onClick={() => setTab('users')} style={{ opacity: tab === 'users' || tab === 'viewUser' ? 1 : 0.6 }}>
           Users
         </button>
       </div>

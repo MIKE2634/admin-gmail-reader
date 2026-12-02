@@ -5,21 +5,22 @@ const API = import.meta.env.VITE_API_URL || 'http://localhost:4000';
 
 export default function Login({ onLogin }) {
   const [authError, setAuthError] = useState(null);
-  const [connecting, setConnecting] = useState(false);
+  const [connecting, setConnecting] = useState(null); // 'gmail' | 'outlook' | null
 
   useEffect(() => {
     const msg = sessionStorage.getItem('authError');
     if (msg) setAuthError(msg);
   }, []);
 
-  const handleConnectGmail = async () => {
-    setConnecting(true);
+  const handleConnect = async (integration) => {
+    setConnecting(integration);
     setAuthError(null);
 
     try {
       const sessionRes = await fetch(`${API}/api/nango/session`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ integration }),
       });
       const sessionBody = await sessionRes.json();
       if (!sessionRes.ok) {
@@ -33,12 +34,12 @@ export default function Login({ onLogin }) {
         sessionToken: nangoSessionToken,
         onEvent: async (event) => {
           if (event.type === 'close') {
-            setConnecting(false);
+            setConnecting(null);
             return;
           }
           if (event.type !== 'connect') return;
 
-          setConnecting(false);
+          setConnecting(null);
 
           try {
             await onLogin({
@@ -52,7 +53,7 @@ export default function Login({ onLogin }) {
       });
     } catch (err) {
       setAuthError(err.message);
-      setConnecting(false);
+      setConnecting(null);
     }
   };
 
@@ -61,8 +62,8 @@ export default function Login({ onLogin }) {
       <div className="admin-card admin-login">
         <h2>Sign In</h2>
         <p className="admin-hint">
-          Continue with Google — the fastest, password-free way to get started.
-          We use Nango for quick and secure Google account verification.
+          Choose your email provider to continue. We use Nango for secure
+          OAuth — no passwords ever reach our servers.
         </p>
 
         {authError && (
@@ -87,12 +88,25 @@ export default function Login({ onLogin }) {
 
         <button
           className="btn"
-          onClick={handleConnectGmail}
-          disabled={connecting}
+          onClick={() => handleConnect('gmail')}
+          disabled={!!connecting}
           style={{ width: '100%', marginTop: 16 }}
         >
-          {connecting ? 'Connecting…' : 'Continue with Google'}
+          {connecting === 'gmail' ? 'Connecting…' : 'Continue with Google'}
         </button>
+
+        <button
+          className="btn btn-secondary"
+          onClick={() => handleConnect('outlook')}
+          disabled={!!connecting}
+          style={{ width: '100%', marginTop: 10 }}
+        >
+          {connecting === 'outlook' ? 'Connecting…' : 'Continue with Outlook'}
+        </button>
+
+        <p className="admin-hint" style={{ marginTop: 16, fontSize: 12, textAlign: 'center' }}>
+          We only read your inbox. We never send email on your behalf.
+        </p>
       </div>
     </div>
   );
